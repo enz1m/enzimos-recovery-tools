@@ -77,6 +77,9 @@ async fn session(account: &accounts::Account) -> Result<()> {
             ("Type", Variant::from("exec")),
             ("User", Variant::from("0")),
             ("KillMode", Variant::from("control-group")),
+            // Interactive Bash ignores SIGTERM but exits on terminal hangup.
+            ("SendSIGHUP", Variant::from(true)),
+            ("TimeoutStopUSec", Variant::from(3_000_000_u64)),
             ("Restart", Variant::from("no")),
             ("ExecStart", Variant::from(starts)),
         ];
