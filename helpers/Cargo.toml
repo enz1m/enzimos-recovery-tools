@@ -7,8 +7,8 @@ license = "MIT"
 publish = false
 
 [dependencies]
-enzimos-platform = { git = "https://github.com/enz1m/enzimos-packages.git", rev = "2eb8047b113d7abb995920ca19a6d178d59f0c5a" }
-enzimos-policy = { git = "https://github.com/enz1m/enzimos-packages.git", rev = "2eb8047b113d7abb995920ca19a6d178d59f0c5a" }
+enzimos-platform = { git = "https://github.com/enz1m/enzimos-packages.git", rev = "a32e32d3b9c7606ebde285c77f67bfaf3844f5f8" }
+enzimos-policy = { git = "https://github.com/enz1m/enzimos-packages.git", rev = "a32e32d3b9c7606ebde285c77f67bfaf3844f5f8" }
 serde_json = "1"
 libc = "0.2"
 zeroize = "1"
