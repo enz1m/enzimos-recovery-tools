@@ -18,6 +18,11 @@ pub fn restore(request: &Value) -> Result<Value> {
     }
     enzimos_policy::identity::sha(recovery_records::text(request, "digest")?)?;
     accounts::authenticated_account()?;
+    if enzimos_policy::graphical_recovery::requested()? {
+        return enzimos_policy::graphical_recovery::apply(request, &mut || {
+            accounts::authenticated_account().map(|_| ())
+        });
+    }
     let lock = operation::lock()?;
     let state = restore_inspect::inspect_locked(&lock)?;
     require(

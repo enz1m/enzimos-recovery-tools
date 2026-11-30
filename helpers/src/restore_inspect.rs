@@ -4,7 +4,7 @@ use crate::inventory;
 use enzimos_platform::{Error, Result, files, json, require};
 use enzimos_policy::{
     birth_runtime::{self, Store},
-    catalog, operation,
+    catalog, graphical_recovery, operation,
     recovery_journal::{Journal, Kind},
     subvolume,
 };
@@ -62,11 +62,33 @@ fn created(top: &Path, record: &Value) -> Result<String> {
     display_time(subvolume::creation_time(file.as_fd())?)
 }
 pub fn inspect() -> Result<Value> {
+    if graphical_recovery::requested()? {
+        let mut state = graphical_recovery::inspect(None)?;
+        for choice in state["choices"]
+            .as_array_mut()
+            .ok_or_else(|| Error("Recovery choices are missing.".into()))?
+        {
+            let seconds = choice["created_seconds"]
+                .as_i64()
+                .ok_or_else(|| Error("Snapshot date is unavailable.".into()))?;
+            choice["created"] = value!(display_time(seconds)?);
+        }
+        return Ok(state);
+    }
     let lock = operation::lock()?;
     inspect_locked(&lock)
 }
 pub fn inspect_locked(_operation: &files::Lock) -> Result<Value> {
     operation::root_only()?;
+    let guard = enzimos_policy::storage_runtime::Guard::observe()?;
+    let publications = enzimos_policy::recovery_lineage::publications(&guard)?;
+    let config = &guard.configuration;
+    let root = birth_runtime::observe(
+        Path::new("/"),
+        text(config, "root_subvol")?,
+        text(config, "filesystem_uuid")?,
+    )?
+    .1;
     let catalog = catalog::Transaction::begin()?;
     let sources = Store::open(false)?;
     let bytes = operation::query(
@@ -90,15 +112,18 @@ pub fn inspect_locked(_operation: &files::Lock) -> Result<Value> {
             {
                 continue;
             }
-            // A matching UUID alone cannot adopt changed path/ID/inventory metadata.
-            let root = &record["material"]["root_identity"];
-            require(
-                ["path", "id", "uuid"]
-                    .iter()
-                    .all(|k| root[*k] == source["root"][*k])
-                    && record["material"]["inventory_sha256"] == source["inventory_sha256"],
-                "Restore point origin changed.",
-            )?;
+            if !enzimos_policy::recovery_lineage::matches(source, record)
+                || enzimos_policy::recovery_lineage::prove(
+                    source,
+                    &root,
+                    &sources.records,
+                    &catalog.data,
+                    &publications,
+                )
+                .is_err()
+            {
+                continue;
+            }
             let path = text(&source["source"], "path")?;
             let prefix = format!("{path}/");
             let snapshots = format!("{path}/.snapshots");
@@ -136,8 +161,13 @@ pub fn inspect_locked(_operation: &files::Lock) -> Result<Value> {
         !hostname.is_empty() && !hostname.chars().any(char::is_control),
         "Invalid system name.",
     )?;
-    let mut result = value!({"choices":choices,"images":ready,"activations":activations.records,"runs":runs.records,"system":hostname});
+    let mut result = value!({"choices":choices,"can_create":true,"images":ready,"activations":activations.records,"runs":runs.records,"system":hostname});
     result["digest"] = value!(json::fingerprint(&result)?);
+    guard.recheck()?;
+    require(
+        enzimos_policy::recovery_lineage::publications(&guard)? == publications,
+        "Recovery boot publications changed.",
+    )?;
     sources.recheck()?;
     catalog.recheck()?;
     images.unchanged()?;
@@ -147,6 +177,16 @@ pub fn inspect_locked(_operation: &files::Lock) -> Result<Value> {
 }
 pub fn details(request: &Value) -> Result<Value> {
     json::fields(request, "action digest birth generation")?;
+    if graphical_recovery::requested()? {
+        let review = graphical_recovery::inspect(Some(request))?;
+        let mut result = inventory::changes(text(&review, "before")?, text(&review, "now")?)?;
+        let seconds = review["created_seconds"]
+            .as_i64()
+            .ok_or_else(|| Error("Snapshot date is unavailable.".into()))?;
+        result["created"] = value!(display_time(seconds)?);
+        result["description"] = value!("System restore point · linux, linux-lts");
+        return Ok(result);
+    }
     let lock = operation::lock()?;
     let state = inspect_locked(&lock)?;
     require(
@@ -166,14 +206,15 @@ pub fn details(request: &Value) -> Result<Value> {
         .ok_or_else(|| Error("Snapshot is no longer recorded.".into()))?;
     let mut top = birth_runtime::top(&sources)?;
     let created = created(top.path(), record)?;
-    let root = top.path().join(text(&record["root"], "path")?);
+    let snapshot = &record["snapshot"]["object"];
+    let root = top.path().join(text(snapshot, "path")?);
     let (held_root, root_identity, readonly) = birth_runtime::observe(
         &root,
-        text(&record["root"], "path")?,
+        text(snapshot, "path")?,
         text(record, "filesystem_uuid")?,
     )?;
     require(
-        root_identity == record["root"] && !readonly,
+        root_identity == *snapshot && readonly,
         "Restore point identity changed.",
     )?;
     let before = enzimos_platform::process::run_with_fds(
@@ -229,11 +270,11 @@ pub fn details(request: &Value) -> Result<Value> {
     sources.recheck()?;
     top.recheck()?;
     require(
-        subvolume::observe(held_root.as_fd(), text(&record["root"], "path")?)?
-            == (root_identity.clone(), false)
+        subvolume::observe(held_root.as_fd(), text(snapshot, "path")?)?
+            == (root_identity.clone(), true)
             && birth_runtime::observe(
                 &root,
-                text(&record["root"], "path")?,
+                text(snapshot, "path")?,
                 text(record, "filesystem_uuid")?,
             )?
             .1 == root_identity,

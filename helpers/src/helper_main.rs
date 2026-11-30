@@ -19,6 +19,13 @@ fn execute<W: Write>(request: &Value, output: &mut W) -> Result<Value> {
             json::fields(request, "action")?;
             restore_inspect::inspect()
         }
+        Some("snapshot_create") => {
+            json::fields(request, "action")?;
+            let lock = enzimos_policy::operation::lock()?;
+            enzimos_policy::rolling_apply::create_restore_point(&lock, &mut || {
+                accounts::authenticated_account().map(|_| ())
+            })
+        }
         Some("snapshot_details") => restore_inspect::details(request),
         Some("finish") => enzimos_recovery_tools::restore_finish::finish(request),
         Some("restore") => enzimos_recovery_tools::restore_schedule::restore(request),
@@ -50,9 +57,18 @@ fn execute<W: Write>(request: &Value, output: &mut W) -> Result<Value> {
         _ => Err(Error("Unknown or unavailable recovery action.".into())),
     }
 }
-#[allow(unsafe_code, reason = "Linux syscall ABI (getppid, prctl).")]
+#[allow(unsafe_code, reason = "Linux syscall ABI (getppid, prctl, setrlimit).")]
 fn run() -> Result<()> {
     accounts::authenticated_account()?;
+    let core = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    require(
+        unsafe { libc::setrlimit(libc::RLIMIT_CORE, &core) } == 0
+            && unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) } == 0,
+        "Recovery helper memory protection unavailable.",
+    )?;
     let parent = unsafe { libc::getppid() };
     require(
         parent > 1
