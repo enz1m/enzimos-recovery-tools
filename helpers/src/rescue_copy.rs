@@ -246,10 +246,7 @@ fn execute_style<F: FnMut(Value) -> Result<()>>(
     require(rows.len() <= file_paths::LIMIT, "copy record count")?;
     let total_files = rows.iter().filter(|r| r["kind"] == "file").count();
     let mut files_done = 0usize;
-    // The drive checks spawn lsblk; running them per file (twice) made large
-    // copies of small files take tens of minutes. Check the drives at most
-    // every two seconds and at the end; the destination folder's identity and
-    // mount are still checked before every file and publication.
+    // Limit lsblk calls during copies; validate the destination mount and identity for each file.
     let last_drive_check = std::cell::Cell::new(None::<Instant>);
     let drives = |force: bool| -> Result<()> {
         if force

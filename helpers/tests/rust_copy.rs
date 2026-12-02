@@ -101,8 +101,7 @@ fn rescue_copy_independently_verifies_bytes_preserves_names_and_keeps_incomplete
             .exists()
     );
     assert_eq!(std::fs::read(output.join("docs/binary")).unwrap(), body);
-    // The original wizard layout retains the full /home/admin/... tree, with
-    // ancestors created only inside this new, empty backup namespace.
+    // Ancestors are created only within the new backup namespace.
     let root = rescue_copy::mkdir(&target, "fresh", uid, gid).unwrap();
     let m = root.metadata().unwrap();
     let mut legacy = record.clone();

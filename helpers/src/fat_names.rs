@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Names FAT32/exFAT cannot store are skipped at plan time with a reason.
-//! The kernel refuses them only at publication, which aborted a whole copy
-//! after most data was written and reported it as a link failure.
+//! Skip names FAT32 or exFAT cannot publish before copying file data.
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 

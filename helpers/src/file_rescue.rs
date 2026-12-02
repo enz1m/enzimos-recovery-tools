@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Existing recovery wizard wire contract, using durable one-shot reviews.
+//! Durable one-shot reviews for recovery wizard copy operations.
 use crate::{
     accounts, drives,
     endpoints::{self, Endpoint},

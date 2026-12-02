@@ -68,8 +68,7 @@ fn reviewed_file_operations_expire_bind_administrator_and_cannot_replay() {
     assert!(store.consume(name, sha, 1000, |_| Ok(())).is_err());
     store.complete(name, &json!({"completed":true})).unwrap();
     assert!(store.complete(name, &json!({"completed":true})).is_err());
-    // A prepared but unpublished result makes the entire private store refuse
-    // further operation. There is no guess about whether to replay a mutation.
+    // An unpublished result has uncertain effects and blocks new operations.
     assert!(Store::new(&path, owner).is_ok());
     files::atomic(
         &path.join(format!("{name}.result.json.new")),

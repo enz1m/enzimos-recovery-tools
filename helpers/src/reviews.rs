@@ -72,11 +72,7 @@ impl Store {
         }
         Ok(())
     }
-    /// Under the review lock: drop plans past their 900 s expiry, consumed
-    /// markers whose result is published, and results older than an hour.
-    /// Without this every file operation left files behind until the store
-    /// refused all further operations (and large plans pinned tmpfs memory).
-    /// Consumed operations without a result (uncertain) are kept for review.
+    // Under the review lock, prune expired plans and published results while retaining uncertain operations.
     fn prune(&self) -> Result<()> {
         let now = std::time::SystemTime::now();
         let age = |m: &std::fs::Metadata| {
