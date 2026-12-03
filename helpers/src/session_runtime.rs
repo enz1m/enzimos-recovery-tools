@@ -158,7 +158,18 @@ pub fn boot() -> Result<Value> {
     let body = files::read_kernel(Path::new("/proc/cmdline"), 65536)?;
     let command =
         std::str::from_utf8(&body).map_err(|_| Error("recovery boot command encoding".into()))?;
-    let decision = match completion(command) {
+    let live_restore_trial = command
+        .split_ascii_whitespace()
+        .any(|option| option.starts_with("enzimos.live-restored="))
+        && enzimos_policy::live_update::restore_trial_active()?;
+    // The Settings confirmation owns the live transaction. A pending package
+    // receipt must not prevent the login needed to confirm this restored root.
+    let recovery = if live_restore_trial {
+        snapshot(command)
+    } else {
+        completion(command)
+    };
+    let decision = match recovery {
         Ok(decision) => decision,
         Err(error) => {
             eprintln!(
@@ -187,7 +198,7 @@ pub fn boot() -> Result<Value> {
         })?;
     }
     // BIOS installations use Limine and deliberately omit the rEFInd tree.
-    if Path::new("/sys/firmware/efi").try_exists()? {
+    if !live_restore_trial && Path::new("/sys/firmware/efi").try_exists()? {
         let _menu_lock = operation::lock()?;
         let volume = enzimos_policy::boot_volume::Volume::observe()?;
         boot_menu::render_live(&volume, false)?;
