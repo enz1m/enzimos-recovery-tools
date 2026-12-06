@@ -78,6 +78,29 @@ pub fn inspect() -> Result<Value> {
     let lock = operation::lock()?;
     inspect_locked(&lock)
 }
+/// Whether recovery receipts for one activation allow confirmation to finish.
+#[must_use]
+pub fn can_finish_receipts(activation: &Value, run: &Value, workflow: &Value) -> bool {
+    let pending_activation = activation["phase"] == "selected";
+    let pending_adopted = activation["phase"] == "adopted" && run["phase"] != "complete";
+    if !(pending_activation || pending_adopted) {
+        return false;
+    }
+    if workflow["plan_sha256"] != run["plan_sha256"]
+        || workflow["flavor"] != run["flavor"]
+        || activation["selection"]["flavor"] != run["flavor"]
+        || workflow["activation_sha256"] != activation["intent"]["intent_sha256"]
+    {
+        return false;
+    }
+    let normal = workflow["state"] == "complete"
+        && matches!(run["phase"].as_str(), Some("executed" | "complete"));
+    let post_selection = run["phase"] == "running"
+        && run["result"].is_null()
+        && (workflow["state"] == "complete"
+            || (workflow["state"] == "running" && workflow["action"] == "select"));
+    normal || post_selection
+}
 pub fn inspect_locked(_operation: &files::Lock) -> Result<Value> {
     operation::root_only()?;
     let guard = enzimos_policy::storage_runtime::Guard::observe()?;
@@ -147,6 +170,17 @@ pub fn inspect_locked(_operation: &files::Lock) -> Result<Value> {
     let images = Journal::open(Kind::Images, false)?;
     let activations = Journal::open(Kind::Activations, false)?;
     let runs = Journal::open(Kind::Runs, false)?;
+    let workflows = Journal::open(Kind::Workflows, false)?;
+    let finishable = activations
+        .records
+        .iter()
+        .filter(|(id, activation)| {
+            let run = runs.records.get(*id).unwrap_or(&Value::Null);
+            let workflow = workflows.records.get(*id).unwrap_or(&Value::Null);
+            can_finish_receipts(activation, run, workflow)
+        })
+        .map(|(id, _)| id.clone())
+        .collect::<Vec<_>>();
     let ready = images
         .records
         .iter()
@@ -161,7 +195,7 @@ pub fn inspect_locked(_operation: &files::Lock) -> Result<Value> {
         !hostname.is_empty() && !hostname.chars().any(char::is_control),
         "Invalid system name.",
     )?;
-    let mut result = value!({"choices":choices,"can_create":true,"images":ready,"activations":activations.records,"runs":runs.records,"system":hostname});
+    let mut result = value!({"choices":choices,"can_create":true,"images":ready,"activations":activations.records,"runs":runs.records,"workflows":workflows.records,"finishable":finishable,"system":hostname});
     result["digest"] = value!(json::fingerprint(&result)?);
     guard.recheck()?;
     require(
@@ -173,6 +207,7 @@ pub fn inspect_locked(_operation: &files::Lock) -> Result<Value> {
     images.unchanged()?;
     activations.unchanged()?;
     runs.unchanged()?;
+    workflows.unchanged()?;
     Ok(result)
 }
 pub fn details(request: &Value) -> Result<Value> {

@@ -81,12 +81,13 @@ pub fn finish(request: &Value) -> Result<Value> {
     )?;
     let activation = &state["activations"][id];
     let run = &state["runs"][id];
+    let workflow = &state["workflows"][id];
     require(
         matches!(activation["phase"].as_str(), Some("selected" | "adopted")),
         "Recovery activation is unavailable.",
     )?;
     require(
-        matches!(run["phase"].as_str(), Some("executed" | "complete")),
+        restore_inspect::can_finish_receipts(activation, run, workflow),
         "The independent recovery run has not completed.",
     )?;
     accounts::authenticated_account()?;
@@ -95,7 +96,7 @@ pub fn finish(request: &Value) -> Result<Value> {
         confirmation["id"] == id,
         "Recovery completion differs from the running system.",
     )?;
-    let result = if run["phase"] == "executed" {
+    let result = if run["phase"] != "complete" {
         recovery_confirmation::finish_locked(id, &lock)?
     } else {
         value!({"status":"recovery-run-complete","id":id})

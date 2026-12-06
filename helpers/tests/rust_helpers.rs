@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use enzimos_recovery_tools::{authentication, inventory};
+use enzimos_recovery_tools::{authentication, inventory, restore_inspect};
 use serde_json::json;
 #[test]
 fn account_password_handoff_refuses_unlisted_users_and_line_injection() {
@@ -131,4 +131,41 @@ fn unlock_command_passes_exact_secret_without_newline_and_reports_rejection() {
     )
     .unwrap_err();
     assert!(!err_without_key.to_string().contains("saved recovery key"));
+}
+#[test]
+fn restore_finish_receipt_gate_allows_post_selection_interruption_and_blocks_failures() {
+    let activation = json!({
+        "phase": "selected",
+        "intent": {"intent_sha256": "b".repeat(64)},
+        "selection": {"flavor": "linux"},
+    });
+    let mut run = json!({
+        "phase": "running",
+        "plan_sha256": "a".repeat(64),
+        "flavor": "linux",
+        "result": null,
+    });
+    let mut workflow = json!({
+        "state": "running",
+        "action": "select",
+        "plan_sha256": "a".repeat(64),
+        "flavor": "linux",
+        "activation_sha256": "b".repeat(64),
+    });
+    assert!(restore_inspect::can_finish_receipts(&activation, &run, &workflow));
+
+    workflow["state"] = json!("complete");
+    assert!(restore_inspect::can_finish_receipts(&activation, &run, &workflow));
+
+    workflow["state"] = json!("running");
+    workflow["action"] = json!("publish");
+    assert!(!restore_inspect::can_finish_receipts(&activation, &run, &workflow));
+
+    workflow["state"] = json!("complete");
+    run["phase"] = json!("failed");
+    run["result"] = json!({"error": "failed"});
+    assert!(!restore_inspect::can_finish_receipts(&activation, &run, &workflow));
+
+    run["phase"] = json!("executed");
+    assert!(restore_inspect::can_finish_receipts(&activation, &run, &workflow));
 }
