@@ -3,13 +3,140 @@ use crate::accounts;
 use enzimos_platform::{Error, Result, json, require};
 use serde_json::{Value, json as value};
 use std::{
+    fs,
     io::{Read, Write},
     os::{fd::AsRawFd, unix::process::CommandExt},
+    path::Path,
     process::{Child, Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 use zeroize::{Zeroize, Zeroizing};
+const RECOVERY_ENV_STATE: &str = "/run/enzimos-recovery-env";
+const PREPARE_HELPER: &str = "/usr/lib/enzimos-recovery-env/recovery-env-prepare";
+/// Recovery environment disk lock status reported to the graphical prompt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LockState {
+    /// True when boot-time LUKS unlock failed and the installation is not attached.
+    pub locked: bool,
+    /// True when the locked LUKS volume advertises a saved recovery key token.
+    pub has_recovery_key: bool,
+}
+/// Inspect the recovery environment state directory for an unattached locked installation.
+#[must_use]
+pub fn lock_state_at(state_dir: &Path) -> LockState {
+    if fs::symlink_metadata(state_dir.join("attached")).is_ok() {
+        return LockState {
+            locked: false,
+            has_recovery_key: false,
+        };
+    }
+    let locked_path = state_dir.join("locked");
+    let Ok(meta) = fs::symlink_metadata(&locked_path) else {
+        return LockState {
+            locked: false,
+            has_recovery_key: false,
+        };
+    };
+    if !meta.file_type().is_file() || meta.len() > 1024 {
+        return LockState {
+            locked: false,
+            has_recovery_key: false,
+        };
+    }
+    let body = fs::read_to_string(&locked_path).unwrap_or_default();
+    let has_recovery_key = body.lines().any(|line| line.trim() == "recovery_key=1");
+    LockState {
+        locked: true,
+        has_recovery_key,
+    }
+}
+/// Validate a graphical disk-unlock request and extract its zeroizing passphrase.
+///
+/// # Errors
+/// Fails when unknown fields are present or the passphrase is empty, oversized, or contains
+/// control separators.
+pub fn validate_unlock_request(v: &Value) -> Result<Zeroizing<String>> {
+    json::fields(v, "action passphrase")?;
+    require(v["action"] == "unlock", "invalid recovery request")?;
+    let passphrase = v["passphrase"]
+        .as_str()
+        .ok_or_else(|| Error("enter the disk passphrase or recovery key".into()))?;
+    require(
+        !passphrase.is_empty()
+            && passphrase.len() <= 4096
+            && !passphrase.contains(['\n', '\r', '\0']),
+        "enter the disk passphrase or recovery key",
+    )?;
+    Ok(Zeroizing::new(passphrase.to_owned()))
+}
+/// Execute an unlock helper command with `passphrase` on stdin and bounded wait time.
+///
+/// # Errors
+/// Fails when the helper cannot start, times out, or rejects the credential.
+#[allow(unsafe_code, reason = "Fork-child setup must run before exec.")]
+pub fn run_unlock_command(
+    program: &str,
+    args: &[&str],
+    mut passphrase: Zeroizing<String>,
+    has_recovery_key: bool,
+) -> Result<()> {
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .env_clear()
+        .env("PATH", "/usr/bin")
+        .env("LANG", "C")
+        .env("LC_ALL", "C")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    unsafe {
+        command.pre_exec(|| {
+            let parent = libc::getppid();
+            if libc::setsid() < 0
+                || libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) != 0
+                || libc::getppid() != parent
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut child = OwnedChild(command.spawn()?, true);
+    if let Some(mut stdin) = child.0.stdin.take() {
+        let write_result = stdin.write_all(passphrase.as_bytes());
+        passphrase.zeroize();
+        drop(stdin);
+        if let Err(err) = write_result
+            && err.kind() != std::io::ErrorKind::BrokenPipe
+        {
+            return Err(err.into());
+        }
+    } else {
+        passphrase.zeroize();
+        return Err(Error("unlock input unavailable".into()));
+    }
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !exited(&child.0)? {
+        alive()?;
+        require(
+            Instant::now() < deadline,
+            "disk unlock timed out; try again",
+        )?;
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let status = child.0.wait()?;
+    child.1 = false;
+    require(
+        status.success(),
+        if has_recovery_key {
+            "The disk passphrase or saved recovery key did not unlock the installation."
+        } else {
+            "The disk passphrase did not unlock the installation."
+        },
+    )
+}
 static CANCELLED: AtomicBool = AtomicBool::new(false);
 extern "C" fn cancelled(_: libc::c_int) {
     CANCELLED.store(true, Ordering::SeqCst);
@@ -178,7 +305,48 @@ pub fn run(v: Value) -> Result<i32> {
     let admins = accounts::administrators()?;
     if v["action"] == "accounts" {
         json::fields(&v, "action")?;
-        println!("{}", value!({"accounts":admins}));
+        let lock = lock_state_at(Path::new(RECOVERY_ENV_STATE));
+        let mut stdout = std::io::stdout().lock();
+        writeln!(
+            stdout,
+            "{}",
+            value!({
+                "accounts": admins,
+                "disk_locked": lock.locked,
+                "has_recovery_key": lock.has_recovery_key,
+            })
+        )?;
+        stdout.flush()?;
+        return Ok(0);
+    }
+    if v["action"] == "unlock" {
+        let passphrase = validate_unlock_request(&v)?;
+        if let Some(Value::String(s)) = v.get_mut("passphrase") {
+            s.zeroize();
+        }
+        drop(v);
+        let lock = lock_state_at(Path::new(RECOVERY_ENV_STATE));
+        require(lock.locked, "The installation is not waiting for disk unlock.")?;
+        run_unlock_command(
+            "/usr/bin/sudo",
+            &["-n", "--", PREPARE_HELPER, "--unlock-stdin"],
+            passphrase,
+            lock.has_recovery_key,
+        )?;
+        let admins = accounts::administrators()?;
+        let after = lock_state_at(Path::new(RECOVERY_ENV_STATE));
+        let mut stdout = std::io::stdout().lock();
+        writeln!(
+            stdout,
+            "{}",
+            value!({
+                "unlocked": true,
+                "accounts": admins,
+                "disk_locked": after.locked,
+                "has_recovery_key": after.has_recovery_key,
+            })
+        )?;
+        stdout.flush()?;
         return Ok(0);
     }
     let (user, mut password, request) = validate_request(&v, &admins)?;

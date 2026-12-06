@@ -44,3 +44,91 @@ fn package_changes_describe_restore_direction_and_refuse_duplicates() {
     assert!(inventory::changes("linux 1\nlinux 2\n", "").is_err());
     assert!(inventory::changes("linux\n", "").is_err());
 }
+#[test]
+fn disk_lock_state_and_unlock_request_validation() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(
+        authentication::lock_state_at(dir.path()),
+        authentication::LockState {
+            locked: false,
+            has_recovery_key: false,
+        }
+    );
+    std::fs::write(dir.path().join("locked"), "recovery_key=0\n").unwrap();
+    assert_eq!(
+        authentication::lock_state_at(dir.path()),
+        authentication::LockState {
+            locked: true,
+            has_recovery_key: false,
+        }
+    );
+    std::fs::write(dir.path().join("locked"), "recovery_key=1\n").unwrap();
+    assert_eq!(
+        authentication::lock_state_at(dir.path()),
+        authentication::LockState {
+            locked: true,
+            has_recovery_key: true,
+        }
+    );
+    std::fs::write(dir.path().join("attached"), "").unwrap();
+    assert_eq!(
+        authentication::lock_state_at(dir.path()),
+        authentication::LockState {
+            locked: false,
+            has_recovery_key: false,
+        }
+    );
+    let ok = authentication::validate_unlock_request(&json!({
+        "action": "unlock",
+        "passphrase": "secret-recovery-key",
+    }))
+    .unwrap();
+    assert_eq!(ok.as_str(), "secret-recovery-key");
+    for bad in [
+        json!({"action": "unlock", "passphrase": ""}),
+        json!({"action": "unlock", "passphrase": "bad\nkey"}),
+        json!({"action": "unlock", "passphrase": "bad\0key"}),
+        json!({"action": "unlock", "passphrase": "ok", "extra": true}),
+        json!({"action": "other", "passphrase": "ok"}),
+    ] {
+        assert!(authentication::validate_unlock_request(&bad).is_err());
+    }
+}
+#[test]
+fn unlock_command_passes_exact_secret_without_newline_and_reports_rejection() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("fake-prepare");
+    std::fs::write(
+        &script,
+        "#!/usr/bin/bash\nset -eu\nbody=$(cat)\n[[ $body == \"pass-123\" ]]\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = script.to_str().unwrap();
+    assert!(
+        authentication::run_unlock_command(
+            path,
+            &[],
+            zeroize::Zeroizing::new("pass-123".to_owned()),
+            true,
+        )
+        .is_ok()
+    );
+    let err_with_key = authentication::run_unlock_command(
+        path,
+        &[],
+        zeroize::Zeroizing::new("wrong".to_owned()),
+        true,
+    )
+    .unwrap_err();
+    assert!(err_with_key.to_string().contains("saved recovery key"));
+    let err_without_key = authentication::run_unlock_command(
+        path,
+        &[],
+        zeroize::Zeroizing::new("wrong".to_owned()),
+        false,
+    )
+    .unwrap_err();
+    assert!(!err_without_key.to_string().contains("saved recovery key"));
+}
