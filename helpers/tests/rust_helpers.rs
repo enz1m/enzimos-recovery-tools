@@ -169,3 +169,15 @@ fn restore_finish_receipt_gate_allows_post_selection_interruption_and_blocks_fai
     run["phase"] = json!("executed");
     assert!(restore_inspect::can_finish_receipts(&activation, &run, &workflow));
 }
+#[test]
+fn live_update_mode_marker_gates_legacy_manual_restore_points() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("live-update-mode");
+    assert!(!restore_inspect::live_update_mode_at(&marker, None).unwrap());
+    std::fs::write(&marker, b"qualification-v1\n").unwrap();
+    assert!(restore_inspect::live_update_mode_at(&marker, None).unwrap());
+    std::fs::write(&marker, b"live-v1\n").unwrap();
+    assert!(restore_inspect::live_update_mode_at(&marker, None).unwrap());
+    std::fs::write(&marker, b"unknown\n").unwrap();
+    assert!(restore_inspect::live_update_mode_at(&marker, None).is_err());
+}

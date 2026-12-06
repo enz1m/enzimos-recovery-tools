@@ -21,6 +21,13 @@ fn execute<W: Write>(request: &Value, output: &mut W) -> Result<Value> {
         }
         Some("snapshot_create") => {
             json::fields(request, "action")?;
+            require(
+                !restore_inspect::live_update_mode_at(
+                    std::path::Path::new(restore_inspect::LIVE_UPDATE_MODE),
+                    Some(0),
+                )?,
+                "Manual legacy restore points are unavailable in live update mode. Manage restore points in Settings > System updates.",
+            )?;
             let lock = enzimos_policy::operation::lock()?;
             enzimos_policy::rolling_apply::create_restore_point(&lock, &mut || {
                 accounts::authenticated_account().map(|_| ())

@@ -78,6 +78,25 @@ pub fn inspect() -> Result<Value> {
     let lock = operation::lock()?;
     inspect_locked(&lock)
 }
+/// Control-storage marker indicating that live updates manage restore points.
+pub const LIVE_UPDATE_MODE: &str = "/var/lib/enzimos-control/live-update-mode";
+/// Return whether the control-storage marker enables live update mode.
+///
+/// # Errors
+/// Fails when the marker exists with unrecognized contents or cannot be read.
+pub fn live_update_mode_at(path: &Path, owner: Option<u32>) -> Result<bool> {
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.into()),
+        Ok(_) => {
+            let bytes = files::read(path, 64, owner, true)?;
+            match bytes.as_slice() {
+                b"qualification-v1\n" | b"live-v1\n" => Ok(true),
+                _ => Err(Error("Unrecognized managed live update mode.".into())),
+            }
+        }
+    }
+}
 /// Whether recovery receipts for one activation allow confirmation to finish.
 #[must_use]
 pub fn can_finish_receipts(activation: &Value, run: &Value, workflow: &Value) -> bool {
@@ -195,7 +214,8 @@ pub fn inspect_locked(_operation: &files::Lock) -> Result<Value> {
         !hostname.is_empty() && !hostname.chars().any(char::is_control),
         "Invalid system name.",
     )?;
-    let mut result = value!({"choices":choices,"can_create":true,"images":ready,"activations":activations.records,"runs":runs.records,"workflows":workflows.records,"finishable":finishable,"system":hostname});
+    let live_updates = live_update_mode_at(Path::new(LIVE_UPDATE_MODE), Some(0))?;
+    let mut result = value!({"choices":choices,"can_create":!live_updates,"live_updates":live_updates,"images":ready,"activations":activations.records,"runs":runs.records,"workflows":workflows.records,"finishable":finishable,"system":hostname});
     result["digest"] = value!(json::fingerprint(&result)?);
     guard.recheck()?;
     require(
