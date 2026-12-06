@@ -122,7 +122,7 @@ pub fn run_unlock_command(
         alive()?;
         require(
             Instant::now() < deadline,
-            "disk unlock timed out; try again",
+            "Unlocking the disk took too long. Try again.",
         )?;
         std::thread::sleep(Duration::from_millis(25));
     }
@@ -131,9 +131,9 @@ pub fn run_unlock_command(
     require(
         status.success(),
         if has_recovery_key {
-            "The disk passphrase or saved recovery key did not unlock the installation."
+            "That passphrase or recovery key didn't unlock the disk. Check it and try again."
         } else {
-            "The disk passphrase did not unlock the installation."
+            "That passphrase didn't unlock the disk. Check it and try again."
         },
     )
 }
@@ -326,7 +326,7 @@ pub fn run(v: Value) -> Result<i32> {
         }
         drop(v);
         let lock = lock_state_at(Path::new(RECOVERY_ENV_STATE));
-        require(lock.locked, "The installation is not waiting for disk unlock.")?;
+        require(lock.locked, "The disk is already unlocked.")?;
         run_unlock_command(
             "/usr/bin/sudo",
             &["-n", "--", PREPARE_HELPER, "--unlock-stdin"],

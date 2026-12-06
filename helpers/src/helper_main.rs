@@ -26,7 +26,7 @@ fn execute<W: Write>(request: &Value, output: &mut W) -> Result<Value> {
                     std::path::Path::new(restore_inspect::LIVE_UPDATE_MODE),
                     Some(0),
                 )?,
-                "Manual legacy restore points are unavailable in live update mode. Manage restore points in Settings > System updates.",
+                "Restore points are saved automatically before each update. Manage them in Settings › Updates.",
             )?;
             let lock = enzimos_policy::operation::lock()?;
             enzimos_policy::rolling_apply::create_restore_point(&lock, &mut || {

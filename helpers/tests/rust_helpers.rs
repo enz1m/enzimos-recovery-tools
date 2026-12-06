@@ -122,7 +122,7 @@ fn unlock_command_passes_exact_secret_without_newline_and_reports_rejection() {
         true,
     )
     .unwrap_err();
-    assert!(err_with_key.to_string().contains("saved recovery key"));
+    assert!(err_with_key.to_string().contains("recovery key"));
     let err_without_key = authentication::run_unlock_command(
         path,
         &[],
@@ -130,7 +130,7 @@ fn unlock_command_passes_exact_secret_without_newline_and_reports_rejection() {
         false,
     )
     .unwrap_err();
-    assert!(!err_without_key.to_string().contains("saved recovery key"));
+    assert!(!err_without_key.to_string().contains("recovery key"));
 }
 #[test]
 fn restore_finish_receipt_gate_allows_post_selection_interruption_and_blocks_failures() {
