@@ -14,6 +14,7 @@ use std::{
 use zeroize::{Zeroize, Zeroizing};
 const RECOVERY_ENV_STATE: &str = "/run/enzimos-recovery-env";
 const PREPARE_HELPER: &str = "/usr/lib/enzimos-recovery-env/recovery-env-prepare";
+const UNLOCK_DEADLINE: Duration = Duration::from_secs(60);
 /// Recovery environment disk lock status reported to the graphical prompt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LockState {
@@ -74,12 +75,25 @@ pub fn validate_unlock_request(v: &Value) -> Result<Zeroizing<String>> {
 ///
 /// # Errors
 /// Fails when the helper cannot start, times out, or rejects the credential.
-#[allow(unsafe_code, reason = "Fork-child setup must run before exec.")]
 pub fn run_unlock_command(
+    program: &str,
+    args: &[&str],
+    passphrase: Zeroizing<String>,
+    has_recovery_key: bool,
+) -> Result<()> {
+    run_unlock_command_within(program, args, passphrase, has_recovery_key, UNLOCK_DEADLINE)
+}
+/// Like [`run_unlock_command`], with `timeout` covering credential delivery and the helper's run.
+///
+/// # Errors
+/// Fails when the helper cannot start, times out, or rejects the credential.
+#[allow(unsafe_code, reason = "Fork-child setup and non-blocking pipe setup.")]
+pub fn run_unlock_command_within(
     program: &str,
     args: &[&str],
     mut passphrase: Zeroizing<String>,
     has_recovery_key: bool,
+    timeout: Duration,
 ) -> Result<()> {
     let mut command = Command::new(program);
     command
@@ -103,21 +117,42 @@ pub fn run_unlock_command(
             Ok(())
         });
     }
+    let deadline = Instant::now() + timeout;
     let mut child = OwnedChild(command.spawn()?, true);
-    if let Some(mut stdin) = child.0.stdin.take() {
-        let write_result = stdin.write_all(passphrase.as_bytes());
-        passphrase.zeroize();
-        drop(stdin);
-        if let Err(err) = write_result
-            && err.kind() != std::io::ErrorKind::BrokenPipe
-        {
-            return Err(err.into());
-        }
-    } else {
+    let Some(mut stdin) = child.0.stdin.take() else {
         passphrase.zeroize();
         return Err(Error("unlock input unavailable".into()));
-    }
-    let deadline = Instant::now() + Duration::from_secs(60);
+    };
+    // A helper that never reads must not hold the attempt open past the deadline.
+    let write_result = (|| -> Result<()> {
+        let fd = stdin.as_raw_fd();
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+        require(
+            flags >= 0 && unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } >= 0,
+            "unlock input unavailable",
+        )?;
+        let mut rest = passphrase.as_bytes();
+        while !rest.is_empty() {
+            match stdin.write(rest) {
+                Ok(0) => return Err(Error("unlock input unavailable".into())),
+                Ok(n) => rest = &rest[n..],
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                    alive()?;
+                    require(
+                        Instant::now() < deadline,
+                        "Unlocking the disk took too long. Try again.",
+                    )?;
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::BrokenPipe => return Ok(()),
+                Err(err) => return Err(err.into()),
+            }
+        }
+        Ok(())
+    })();
+    passphrase.zeroize();
+    drop(stdin);
+    write_result?;
     while !exited(&child.0)? {
         alive()?;
         require(

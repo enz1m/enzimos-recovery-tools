@@ -133,6 +133,20 @@ fn unlock_command_passes_exact_secret_without_newline_and_reports_rejection() {
     assert!(!err_without_key.to_string().contains("recovery key"));
 }
 #[test]
+fn unlock_deadline_covers_a_helper_that_never_reads_its_input() {
+    let start = std::time::Instant::now();
+    let err = authentication::run_unlock_command_within(
+        "/usr/bin/sleep",
+        &["30"],
+        zeroize::Zeroizing::new("x".repeat(1 << 20)),
+        false,
+        std::time::Duration::from_millis(300),
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("took too long"));
+    assert!(start.elapsed() < std::time::Duration::from_secs(5));
+}
+#[test]
 fn restore_finish_receipt_gate_allows_post_selection_interruption_and_blocks_failures() {
     let activation = json!({
         "phase": "selected",
@@ -152,22 +166,42 @@ fn restore_finish_receipt_gate_allows_post_selection_interruption_and_blocks_fai
         "flavor": "linux",
         "activation_sha256": "b".repeat(64),
     });
-    assert!(restore_inspect::can_finish_receipts(&activation, &run, &workflow));
+    assert!(restore_inspect::can_finish_receipts(
+        &activation,
+        &run,
+        &workflow
+    ));
 
     workflow["state"] = json!("complete");
-    assert!(restore_inspect::can_finish_receipts(&activation, &run, &workflow));
+    assert!(restore_inspect::can_finish_receipts(
+        &activation,
+        &run,
+        &workflow
+    ));
 
     workflow["state"] = json!("running");
     workflow["action"] = json!("publish");
-    assert!(!restore_inspect::can_finish_receipts(&activation, &run, &workflow));
+    assert!(!restore_inspect::can_finish_receipts(
+        &activation,
+        &run,
+        &workflow
+    ));
 
     workflow["state"] = json!("complete");
     run["phase"] = json!("failed");
     run["result"] = json!({"error": "failed"});
-    assert!(!restore_inspect::can_finish_receipts(&activation, &run, &workflow));
+    assert!(!restore_inspect::can_finish_receipts(
+        &activation,
+        &run,
+        &workflow
+    ));
 
     run["phase"] = json!("executed");
-    assert!(restore_inspect::can_finish_receipts(&activation, &run, &workflow));
+    assert!(restore_inspect::can_finish_receipts(
+        &activation,
+        &run,
+        &workflow
+    ));
 }
 #[test]
 fn live_update_mode_marker_gates_legacy_manual_restore_points() {
