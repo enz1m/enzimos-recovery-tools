@@ -125,25 +125,30 @@ fn complete_run(id: &str, lock: &files::Lock) -> Result<()> {
     println!("ENZIMOS_RECOVERY_AUTOCOMPLETE {id}");
     Ok(())
 }
-fn completion(command: &str) -> Result<Decision> {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    let lock = loop {
+// Boot services such as archive key enrollment and the first recovery image
+// build take the operation lock while the greeter waits on this service.
+const LOCK_WAIT: Duration = Duration::from_secs(30);
+fn wait_lock() -> Result<files::Lock> {
+    let deadline = Instant::now() + LOCK_WAIT;
+    loop {
         if let Some(lock) = operation::try_lock()? {
-            break lock;
+            return Ok(lock);
         }
         require(
             Instant::now() < deadline,
             "recovery completion lock deadline",
         )?;
-        std::thread::sleep(Duration::from_millis(200));
-    };
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+fn completion(command: &str, lock: &files::Lock) -> Result<Decision> {
     let decision = snapshot(command)?;
     if let Some(id) = &decision.identifier {
-        if decision.complete_media && media_receipt::complete_locked(id, &lock)? {
+        if decision.complete_media && media_receipt::complete_locked(id, lock)? {
             println!("ENZIMOS_MEDIA_RECOVERY_AUTOCOMPLETE {id}");
         }
         if decision.complete_run {
-            complete_run(id, &lock)?;
+            complete_run(id, lock)?;
         }
     }
     snapshot(command)
@@ -164,10 +169,17 @@ pub fn boot() -> Result<Value> {
         && enzimos_policy::live_update::restore_trial_active()?;
     // The Settings confirmation owns the live transaction. A pending package
     // receipt must not prevent the login needed to confirm this restored root.
-    let recovery = if live_restore_trial {
-        snapshot(command)
+    // One lock covers completion and the boot menu refresh, so a boot service
+    // that takes the lock between them cannot refuse this boot's greeter.
+    let lock = if live_restore_trial {
+        None
     } else {
-        completion(command)
+        Some(wait_lock())
+    };
+    let recovery = match &lock {
+        None => snapshot(command),
+        Some(Ok(lock)) => completion(command, lock),
+        Some(Err(error)) => Err(Error(error.0.clone())),
     };
     let decision = match recovery {
         Ok(decision) => decision,
@@ -196,12 +208,6 @@ pub fn boot() -> Result<Value> {
             }
             Notice::MetadataAttention => "Recovery metadata needs attention\n",
         })?;
-    }
-    // BIOS installations use Limine and deliberately omit the rEFInd tree.
-    if !live_restore_trial && Path::new("/sys/firmware/efi").try_exists()? {
-        let _menu_lock = operation::lock()?;
-        let volume = enzimos_policy::boot_volume::Volume::observe()?;
-        boot_menu::render_live(&volume, false)?;
     }
     match std::fs::symlink_metadata(REQUEST) {
         Ok(_) => {
@@ -234,5 +240,16 @@ pub fn boot() -> Result<Value> {
         Some(0),
         true,
     )?;
+    // BIOS installations use Limine and deliberately omit the rEFInd tree.
+    // Boot entry changes render the menu again, so a refresh without the lock
+    // waits for the next change rather than withholding the greeter.
+    if lock.is_some() && Path::new("/sys/firmware/efi").try_exists()? {
+        if let Some(Ok(_)) = &lock {
+            let volume = enzimos_policy::boot_volume::Volume::observe()?;
+            boot_menu::render_live(&volume, false)?;
+        } else {
+            eprintln!("Boot menu refresh deferred: the operation lock is unavailable");
+        }
+    }
     Ok(serde_json::json!({"recovery_requested":requested,"automatic_replay":false}))
 }
