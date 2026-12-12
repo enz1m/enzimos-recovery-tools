@@ -169,14 +169,19 @@ pub fn boot() -> Result<Value> {
         && enzimos_policy::live_update::restore_trial_active()?;
     // The Settings confirmation owns the live transaction. A pending package
     // receipt must not prevent the login needed to confirm this restored root.
-    // One lock covers completion and the boot menu refresh, so a boot service
-    // that takes the lock between them cannot refuse this boot's greeter. A
-    // lock that stays busy fails this run before any routing; greetd's restart
-    // runs it again.
+    // A pending update can exclude writers for the whole boot. Preserve
+    // recovery routing from the journals but never complete work or refresh
+    // the boot menu without the operation lock.
     let lock = if live_restore_trial {
         None
     } else {
-        Some(wait_lock()?)
+        match wait_lock() {
+            Ok(lock) => Some(lock),
+            Err(error) => {
+                eprintln!("Deferring recovery writes while starting login: {error}");
+                None
+            }
+        }
     };
     let recovery = match &lock {
         None => snapshot(command),
@@ -242,9 +247,12 @@ pub fn boot() -> Result<Value> {
         true,
     )?;
     // BIOS installations use Limine and deliberately omit the rEFInd tree.
-    if lock.is_some() && Path::new("/sys/firmware/efi").try_exists()? {
-        let volume = enzimos_policy::boot_volume::Volume::observe()?;
-        boot_menu::render_live(&volume, false)?;
+    if lock.is_some()
+        && Path::new("/sys/firmware/efi").exists()
+        && let Err(error) = enzimos_policy::boot_volume::Volume::observe()
+            .and_then(|volume| boot_menu::render_live(&volume, false))
+    {
+        eprintln!("Login configured, boot menu refresh deferred: {error}");
     }
     Ok(serde_json::json!({"recovery_requested":requested,"automatic_replay":false}))
 }
