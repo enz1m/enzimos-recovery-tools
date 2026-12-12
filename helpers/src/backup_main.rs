@@ -55,7 +55,7 @@ fn mountpoint(name: &str) -> Result<String> {
 fn attach(source: &backup::Source, request: &Value, mounted: &mut Vec<String>) -> Result<String> {
     match source {
         backup::Source::Drive { drive, .. } => {
-            let d = drives::selected(drive)?;
+            let d = drives::backup_source(drive)?;
             let point = mountpoint("source")?;
             let kind = match d["fstype"].as_str().unwrap_or_default() {
                 "ntfs" | "ntfs3" => "ntfs-3g",
@@ -70,7 +70,11 @@ fn attach(source: &backup::Source, request: &Value, mounted: &mut Vec<String>) -
                     "-t",
                     kind,
                     "-o",
-                    "ro,nodev,nosuid,noexec",
+                    if kind == "btrfs" {
+                        "ro,nodev,nosuid,noexec,rescue=nologreplay,subvolid=5"
+                    } else {
+                        "ro,nodev,nosuid,noexec"
+                    },
                     "--",
                     name,
                     &point,
@@ -355,7 +359,7 @@ fn handle() -> Result<Value> {
     let request: Value =
         serde_json::from_slice(&raw).map_err(|_| Error("invalid request".into()))?;
     if request["action"] == "drives" {
-        return drives::query();
+        return drives::backup_drives();
     }
     require(
         matches!(request["action"].as_str(), Some("snapshots" | "restore")),

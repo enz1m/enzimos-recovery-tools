@@ -105,6 +105,9 @@ fn reserved_partition(row: &Value) -> bool {
 }
 
 pub fn parse(v: &Value) -> Result<Value> {
+    parse_inventory(v, false)
+}
+fn parse_inventory(v: &Value, backups: bool) -> Result<Value> {
     json::fields(v, "blockdevices")?;
     let disks = v["blockdevices"]
         .as_array()
@@ -153,10 +156,11 @@ pub fn parse(v: &Value) -> Result<Value> {
             if reserved_partition(row)
                 || row.get("children").is_some()
                 || !matches!(row["type"].as_str(), Some("disk" | "part"))
-                || !matches!(
-                    row["fstype"].as_str(),
-                    Some("ext4" | "exfat" | "vfat" | "ntfs" | "ntfs3")
-                )
+                || !(backups && row["fstype"] == "btrfs")
+                    && !matches!(
+                        row["fstype"].as_str(),
+                        Some("ext4" | "exfat" | "vfat" | "ntfs" | "ntfs3")
+                    )
                 || flag(row, "ro")?
                 || row["uuid"].is_null()
             {
@@ -226,6 +230,13 @@ pub fn parse(v: &Value) -> Result<Value> {
     Ok(value!(found))
 }
 pub fn query() -> Result<Value> {
+    inventory(false)
+}
+/// Include managed Btrfs repositories only in backup source discovery.
+pub fn backup_drives() -> Result<Value> {
+    inventory(true)
+}
+fn inventory(backups: bool) -> Result<Value> {
     let result = process::run(
         "/usr/bin/lsblk",
         &[
@@ -240,7 +251,7 @@ pub fn query() -> Result<Value> {
         2 * 1024 * 1024,
     )?;
     require(result.status.success(), "drive inventory unavailable")?;
-    let mut drives = parse(&json::decode(&result.stdout, 2 * 1024 * 1024)?)?;
+    let mut drives = parse_inventory(&json::decode(&result.stdout, 2 * 1024 * 1024)?, backups)?;
     for drive in drives.as_array_mut().unwrap() {
         let id = drive["id"].as_str().unwrap();
         let alias = Path::new(SOURCES).join(id);
@@ -271,6 +282,13 @@ pub fn query() -> Result<Value> {
     Ok(drives)
 }
 pub fn selected(id: &str) -> Result<Value> {
+    select(id, false)
+}
+/// Recheck a read-only backup source against the current inventory.
+pub fn backup_source(id: &str) -> Result<Value> {
+    select(id, true)
+}
+fn select(id: &str, backups: bool) -> Result<Value> {
     require(
         id.len() == 64
             && id
@@ -278,7 +296,7 @@ pub fn selected(id: &str) -> Result<Value> {
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
         "invalid external drive selection",
     )?;
-    let rows = query()?;
+    let rows = inventory(backups)?;
     let selected = rows
         .as_array()
         .unwrap()
@@ -513,6 +531,17 @@ impl Pinned {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn managed_repository_is_only_a_backup_source() {
+        let mut v = value!({"blockdevices":[{"type":"disk","tran":"usb","rm":false,
+          "fstype":"btrfs","uuid":"1234","size":1000,"ro":false,"disk-seq":7,
+          "name":"/dev/test","maj:min":"8:32"}]});
+        assert_eq!(parse(&v).unwrap(), value!([]));
+        assert_eq!(parse_inventory(&v, true).unwrap()[0]["fstype"], "btrfs");
+        v["blockdevices"][0]["mountpoints"] = value!(["/"]);
+        assert_eq!(parse_inventory(&v, true).unwrap(), value!([]));
+    }
 
     #[test]
     fn reused_device_number_cannot_mount_for_the_previous_drive() {
