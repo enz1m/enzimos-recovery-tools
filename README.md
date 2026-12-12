@@ -5,6 +5,13 @@ These Linux helpers provide the native operations used by
 authentication, file rescue, snapshot recovery, backup restore and recovery
 session startup.
 
+<table>
+  <tr>
+    <td align="center"><a href="docs/screenshots/recovery.webp"><img src="docs/screenshots/recovery.webp" width="400" alt="System Recovery with Back up files, Restore a snapshot, Open terminal and Boot diagnostics"></a><br><sub>System Recovery</sub></td>
+    <td align="center"><a href="docs/screenshots/restore.webp"><img src="docs/screenshots/restore.webp" width="400" alt="Restore system showing a restore point and the package versions it returns to"></a><br><sub>Restoring a snapshot</sub></td>
+  </tr>
+</table>
+
 | Binary | Purpose |
 | --- | --- |
 | `enzimos-recovery-auth` | Opens a private administrator-authenticated channel. |
