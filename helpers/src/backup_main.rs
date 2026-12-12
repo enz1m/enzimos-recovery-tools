@@ -168,6 +168,73 @@ fn snapshots(repository: &Repository) -> Result<Value> {
     )
 }
 
+// A failed attempt can contain the only readable copies of some files.
+// Create exclusively even when a previous attempt left a dangling link.
+fn new_folder(point: &Path, short: &str) -> Result<String> {
+    for attempt in 1..=1000 {
+        let suffix = if attempt == 1 {
+            String::new()
+        } else {
+            format!(" ({attempt})")
+        };
+        let path = point.join(format!("enzimOS restore {short}{suffix}"));
+        match std::fs::create_dir(&path) {
+            Ok(()) => return Ok(path.to_string_lossy().into_owned()),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Err(Error("choose another drive for this restore".into()))
+}
+
+fn read_restore(output: impl BufRead) -> Result<()> {
+    let mut last = -1.0;
+    let mut complete = false;
+    for line in output.lines() {
+        let line = line?;
+        let row: Value =
+            serde_json::from_str(&line).map_err(|_| Error("unreadable restore progress".into()))?;
+        require(!complete, "unexpected output after the restore summary")?;
+        match row["message_type"].as_str() {
+            Some("status") => {
+                if let Some(done) = backup::progress(&line)
+                    && done - last >= 0.01
+                    && done < 1.0
+                {
+                    last = done;
+                    emit(&json!({"progress": done}));
+                }
+            }
+            Some("summary") => {
+                // Restic exits zero for an unmatched include. Ancestor directories
+                // can raise files_restored above total_files for a subtree.
+                let total = row["total_files"].as_u64().unwrap_or_default();
+                let bytes = |key: &str| row.get(key).map_or(Some(0), Value::as_u64);
+                require(
+                    total > 0
+                        && row["files_restored"].as_u64().is_some_and(|n| n >= total)
+                        && bytes("total_bytes").is_some()
+                        && bytes("total_bytes") == bytes("bytes_restored"),
+                    "the restore was empty or incomplete; check the selected snapshot",
+                )?;
+                complete = true;
+            }
+            _ => return Err(Error("unexpected restore output".into())),
+        }
+    }
+    require(complete, "the restore ended without a summary")
+}
+
+fn check_personal(folder: &Path, path: &str) -> Result<()> {
+    let root = std::fs::File::open(folder)?;
+    let home = files::directory_relative(&root, Path::new(path.trim_start_matches('/')), None)
+        .map_err(|_| Error("the personal files folder was not restored".into()))?;
+    require(
+        !files::directory_is_empty(&home)?,
+        "this snapshot contains an empty personal files folder",
+    )
+}
+
 fn restore(request: &Value, repository: &Repository, mounted: &mut Vec<String>) -> Result<Value> {
     let id = backup::snapshot_id(request["snapshot"].as_str().unwrap_or_default())?.to_owned();
     let listed = snapshots(repository)?;
@@ -204,12 +271,8 @@ fn restore(request: &Value, repository: &Repository, mounted: &mut Vec<String>) 
         "the destination drive could not be opened",
     )?;
     mounted.push(point.clone());
-    let folder = format!("{point}/enzimOS restore {}", &id[..8]);
-    require(
-        !Path::new(&folder).exists(),
-        "this snapshot was already restored to that drive",
-    )?;
-    std::fs::create_dir(&folder)?;
+    let destination = std::fs::File::open(&point)?;
+    let folder = new_folder(Path::new(&point), &id[..8])?;
     // The repository is read-only here (a drive mounted read-only, a share):
     // no lock is taken.
     let mut args = vec![
@@ -218,6 +281,8 @@ fn restore(request: &Value, repository: &Repository, mounted: &mut Vec<String>) 
         "--target".into(),
         folder.clone(),
         "--json".into(),
+        "--verify".into(),
+        "--sparse".into(),
         "--no-lock".into(),
     ];
     if let Some(path) = personal {
@@ -241,18 +306,7 @@ fn restore(request: &Value, repository: &Repository, mounted: &mut Vec<String>) 
             sink
         })
     });
-    let mut last = -1.0;
-    for line in BufReader::new(stdout)
-        .lines()
-        .map_while(std::result::Result::ok)
-    {
-        if let Some(done) = backup::progress(&line)
-            && done - last >= 0.01
-        {
-            last = done;
-            emit(&json!({"progress": done}));
-        }
-    }
+    let summary = read_restore(BufReader::new(stdout));
     let status = child.wait()?;
     let errors = stderr.and_then(|t| t.join().ok()).unwrap_or_default();
     if !status.success() {
@@ -268,10 +322,25 @@ fn restore(request: &Value, repository: &Repository, mounted: &mut Vec<String>) 
         status.success(),
         "the restore did not finish; the files restored so far are on the drive",
     )?;
-    let _ = run("/usr/bin/sync", &[], &[]);
+    summary?;
+    if let Some(path) = personal {
+        check_personal(Path::new(&folder), path)?;
+    }
+    files::sync_filesystem(&destination).map_err(|_| {
+        Error("the drive could not save all restored files; check the drive".into())
+    })?;
     Ok(
         json!({"restored_to": target["label"], "folder": Path::new(&folder).file_name().map(|n| n.to_string_lossy().into_owned())}),
     )
+}
+
+// Match the single-line UTF-8 byte limit used by Settings during setup.
+fn repository_password(request: &Value) -> Result<Zeroizing<String>> {
+    let password = request["password"]
+        .as_str()
+        .filter(|p| (1..=4096).contains(&p.len()) && !p.contains(['\0', '\r', '\n']))
+        .ok_or_else(|| Error("enter a single-line backup password of 1–4096 bytes".into()))?;
+    Ok(Zeroizing::new(password.to_owned()))
 }
 
 #[allow(unsafe_code, reason = "Linux syscall ABI (geteuid).")]
@@ -293,13 +362,7 @@ fn handle() -> Result<Value> {
         "unknown backup action",
     )?;
     let source = backup::Source::parse(&request["source"])?;
-    let password = Zeroizing::new(
-        request["password"]
-            .as_str()
-            .filter(|p| !p.is_empty() && p.len() <= 1024)
-            .ok_or_else(|| Error("the backup password is required".into()))?
-            .to_owned(),
-    );
+    let password = repository_password(&request)?;
     let base = Path::new(BASE);
     let _mount_lock = files::Lock::acquire(Path::new("/run/enzimos-recovery-backup.lock"), 0)?;
     std::fs::create_dir_all(base.join("cache"))?;
@@ -353,5 +416,62 @@ fn main() {
             emit(&json!({"error": error.to_string()}));
             std::process::exit(1);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_excluded_home_can_leave_just_the_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(check_personal(dir.path(), "/home").is_err());
+        let home = dir.path().join("home");
+        std::fs::create_dir(&home).unwrap();
+        assert!(check_personal(dir.path(), "/home").is_err());
+        std::fs::write(home.join("empty"), b"").unwrap();
+        check_personal(dir.path(), "/home").unwrap();
+    }
+
+    #[test]
+    fn passwords_match_the_setup_byte_limit() {
+        assert!(repository_password(&json!({"password":"é".repeat(2048)})).is_ok());
+        for invalid in [String::new(), "a".repeat(4097), "a\nb".into(), "x\0".into()] {
+            assert!(repository_password(&json!({"password":invalid})).is_err());
+        }
+    }
+
+    #[test]
+    fn restore_needs_a_complete_nonempty_terminal_summary() {
+        let valid = r#"{"message_type":"summary","total_files":1,"files_restored":3,"total_bytes":5,"bytes_restored":5}"#;
+        read_restore(valid.as_bytes()).unwrap();
+        read_restore(
+            br#"{"message_type":"summary","total_files":1,"files_restored":1}"#.as_slice(),
+        )
+        .unwrap();
+        for bad in [
+            String::new(),
+            r#"{"message_type":"summary"}"#.into(),
+            valid.replace("restored\":3", "restored\":0"),
+            valid.replace("restored\":5", "restored\":4"),
+            format!("{valid}\n{valid}"),
+            format!("{{\"message_type\":\"error\"}}\n{valid}"),
+            format!("{valid}\ninvalid"),
+        ] {
+            assert!(read_restore(bad.as_bytes()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn retry_preserves_partial_files_and_skips_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = new_folder(dir.path(), "abc").unwrap();
+        let file = Path::new(&original).join("partial");
+        std::fs::write(&file, b"saved").unwrap();
+        std::os::unix::fs::symlink("missing", format!("{original} (2)")).unwrap();
+        let retry = new_folder(dir.path(), "abc").unwrap();
+        assert_eq!(retry, format!("{original} (3)"));
+        assert_eq!(std::fs::read(file).unwrap(), b"saved");
     }
 }
