@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-mod common;
+use super::common;
 use enzimos_platform::{Error, files};
 use enzimos_recovery_tools::reviews::Store;
 use serde_json::json;

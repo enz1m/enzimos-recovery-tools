@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-mod common;
+use super::common;
 use enzimos_platform::files;
 use enzimos_recovery_tools::{file_paths, quarantine};
 #[test]
