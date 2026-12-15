@@ -1,7 +1,7 @@
 # enzimOS Recovery Tools
 
 These Linux helpers provide the native operations used by
-[enzimOS Recovery](https://github.com/enz1m/recovery). They handle administrator
+[enzimOS Recovery](https://github.com/enz1m/enzimos-recovery). They handle administrator
 authentication, file rescue, snapshot recovery, backup restore and recovery
 session startup.
 
