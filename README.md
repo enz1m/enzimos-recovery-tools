@@ -42,7 +42,7 @@ protected ancestors if your test environment uses a shared home location.
 [`packaging/rust/runtime.json`](packaging/rust/runtime.json) and the accompanying
 Arch recipe describe the six binaries installed under
 `/usr/lib/enzimos-recovery/`. The runtime keeps the existing
-`enzimos-rust-recovery-ui` package identity for enzimOS Build Tools.
+`enzimos-recovery-tools` package identity for enzimOS Build Tools.
 
 An installed recovery system also needs the recovery environment and its
 systemd, sudo and PAM configuration. Run privileged recovery workflows inside a
