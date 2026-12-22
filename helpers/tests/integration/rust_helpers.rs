@@ -173,3 +173,21 @@ fn restore_finish_receipt_gate_allows_post_selection_interruption_and_blocks_fai
         &workflow
     ));
 }
+
+#[test]
+fn a_typed_recovery_key_reaches_the_form_the_disk_stores() {
+    let key = ["ABCD"; 6].join("-");
+    let old = ["cbdefghi"; 8].join("-");
+    for (typed, stored) in [
+        (key.to_lowercase().replace('-', ""), &key),
+        (key.replace('-', " "), &key),
+        (old.to_uppercase().replace('-', ""), &old),
+    ] {
+        let found = authentication::stored_recovery_key(&typed);
+        assert_eq!(
+            found.as_ref().map(|key| key.as_str()),
+            Some(stored.as_str())
+        );
+    }
+    assert!(authentication::stored_recovery_key("correct horse battery st").is_none());
+}

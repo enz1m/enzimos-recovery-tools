@@ -71,6 +71,37 @@ pub fn validate_unlock_request(v: &Value) -> Result<Zeroizing<String>> {
     )?;
     Ok(Zeroizing::new(passphrase.to_owned()))
 }
+const WRONG_KEY: &str =
+    "That passphrase or recovery key didn't unlock the disk. Check it and try again.";
+/// The form a disk stores of a recovery key typed in any case, with or without dashes and spaces:
+/// 6 groups of 4 capitals and digits, or systemd's 8 groups of 8 small letters.
+#[must_use]
+pub fn stored_recovery_key(typed: &str) -> Option<Zeroizing<String>> {
+    let mut letters = Zeroizing::new(String::with_capacity(typed.len()));
+    letters.extend(typed.chars().filter(|letter| !matches!(letter, '-' | ' ')));
+    let (size, capitals, alphabet) = match letters.len() {
+        24 => (4, true, "ABCDEFGHJKMNPQRSTUWXYZ34679"),
+        64 => (8, false, "cbdefghijklnrtuv"),
+        _ => return None,
+    };
+    let mut key = Zeroizing::new(String::with_capacity(letters.len() * 2));
+    for (index, letter) in letters.chars().enumerate() {
+        let letter = if capitals {
+            letter.to_ascii_uppercase()
+        } else {
+            letter.to_ascii_lowercase()
+        };
+        if !alphabet.contains(letter) {
+            return None;
+        }
+        if index > 0 && index % size == 0 {
+            key.push('-');
+        }
+        key.push(letter);
+    }
+    Some(key)
+}
+
 /// Execute an unlock helper command with `passphrase` on stdin and bounded wait time.
 ///
 /// # Errors
@@ -166,7 +197,7 @@ pub fn run_unlock_command_within(
     require(
         status.success(),
         if has_recovery_key {
-            "That passphrase or recovery key didn't unlock the disk. Check it and try again."
+            WRONG_KEY
         } else {
             "That passphrase didn't unlock the disk. Check it and try again."
         },
@@ -362,12 +393,22 @@ pub fn run(v: Value) -> Result<i32> {
         drop(v);
         let lock = lock_state_at(Path::new(RECOVERY_ENV_STATE));
         require(lock.locked, "The disk is already unlocked.")?;
-        run_unlock_command(
-            "/usr/bin/sudo",
-            &["-n", "--", PREPARE_HELPER, "--unlock-stdin"],
-            passphrase,
-            lock.has_recovery_key,
-        )?;
+        let unlock = |secret| {
+            run_unlock_command(
+                "/usr/bin/sudo",
+                &["-n", "--", PREPARE_HELPER, "--unlock-stdin"],
+                secret,
+                lock.has_recovery_key,
+            )
+        };
+        match stored_recovery_key(&passphrase).filter(|_| lock.has_recovery_key) {
+            // A passphrase can look like a recovery key, so the typed text gets its turn too.
+            Some(key) if key != passphrase => match unlock(key) {
+                Err(Error(refused)) if refused == WRONG_KEY => unlock(passphrase)?,
+                other => other?,
+            },
+            _ => unlock(passphrase)?,
+        }
         let admins = accounts::administrators()?;
         let after = lock_state_at(Path::new(RECOVERY_ENV_STATE));
         let mut stdout = std::io::stdout().lock();
