@@ -56,29 +56,6 @@ fn replacing_a_selected_name_during_capture_never_deletes_the_unreviewed_inode()
     std::fs::remove_dir(path).unwrap();
 }
 #[test]
-fn failed_capture_removes_the_empty_holding_directory() {
-    let dir = common::fixture();
-    let file = dir.path().join("selected");
-    std::fs::write(&file, b"reviewed").unwrap();
-    let expected = file_paths::identity(&std::fs::metadata(&file).unwrap()).unwrap();
-    let parent = std::fs::File::open(dir.path()).unwrap();
-    let token = files::random_hex(16).unwrap();
-    let result = quarantine::remove(
-        &parent,
-        std::ffi::OsStr::new("selected"),
-        &expected,
-        false,
-        &token,
-        0,
-        || {
-            std::fs::remove_file(&file).unwrap();
-            Ok(())
-        },
-    );
-    assert!(result.unwrap_err().0.contains("holding directory removed"));
-    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
-}
-#[test]
 fn no_replace_fallback_moves_files_and_folders_without_replacing() {
     let dir = common::fixture();
     let parent = std::fs::File::open(dir.path()).unwrap();

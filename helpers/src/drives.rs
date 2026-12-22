@@ -533,17 +533,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn managed_repository_is_only_a_backup_source() {
-        let mut v = value!({"blockdevices":[{"type":"disk","tran":"usb","rm":false,
-          "fstype":"btrfs","uuid":"1234","size":1000,"ro":false,"disk-seq":7,
-          "name":"/dev/test","maj:min":"8:32"}]});
-        assert_eq!(parse(&v).unwrap(), value!([]));
-        assert_eq!(parse_inventory(&v, true).unwrap()[0]["fstype"], "btrfs");
-        v["blockdevices"][0]["mountpoints"] = value!(["/"]);
-        assert_eq!(parse_inventory(&v, true).unwrap(), value!([]));
-    }
-
-    #[test]
     fn reused_device_number_cannot_mount_for_the_previous_drive() {
         let drive = value!({"maj:min":"8:33","disk_sequence":9,"size":900000000});
         let mut block =

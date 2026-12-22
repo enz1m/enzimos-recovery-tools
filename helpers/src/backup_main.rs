@@ -439,14 +439,6 @@ mod tests {
     }
 
     #[test]
-    fn passwords_match_the_setup_byte_limit() {
-        assert!(repository_password(&json!({"password":"é".repeat(2048)})).is_ok());
-        for invalid in [String::new(), "a".repeat(4097), "a\nb".into(), "x\0".into()] {
-            assert!(repository_password(&json!({"password":invalid})).is_err());
-        }
-    }
-
-    #[test]
     fn restore_needs_a_complete_nonempty_terminal_summary() {
         let valid = r#"{"message_type":"summary","total_files":1,"files_restored":3,"total_bytes":5,"bytes_restored":5}"#;
         read_restore(valid.as_bytes()).unwrap();

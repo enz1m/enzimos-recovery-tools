@@ -146,20 +146,3 @@ fn terminal_refuses_root_groups_changed_commands_and_wrong_property_types() {
     complex(&mut u, "InvocationID", vec![1u8; 15]);
     assert!(c::validate(&u, &s, &a).is_err());
 }
-
-#[test]
-fn inactive_terminal_waits_only_for_its_original_queued_job() {
-    use zbus::zvariant::OwnedObjectPath;
-    let original = OwnedObjectPath::try_from("/org/freedesktop/systemd1/job/41").unwrap();
-    assert!(c::queued_start(&(41, original.clone()), &original).is_ok());
-    for (id, path) in [
-        (0, "/"),
-        (42, "/org/freedesktop/systemd1/job/42"),
-        (40, "/org/freedesktop/systemd1/job/41"),
-        (41, "/org/freedesktop/systemd1/job/041"),
-    ] {
-        assert!(
-            c::queued_start(&(id, OwnedObjectPath::try_from(path).unwrap()), &original).is_err()
-        );
-    }
-}

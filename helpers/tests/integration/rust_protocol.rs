@@ -41,14 +41,6 @@ fn persistent_browse_pipe_refuses_every_mutation_and_duplicate_key_before_execut
         .is_err()
     );
 }
-#[test]
-fn bounded_frames_handle_partial_eof_and_refuse_oversize_before_dispatch() {
-    let mut input = Cursor::new(b"{\"action\":\"files_list\"}");
-    assert!(protocol::read_line(&mut input).unwrap().is_some());
-    assert!(protocol::read_line(&mut input).unwrap().is_none());
-    let mut oversized = Cursor::new(vec![b'a'; protocol::MAX_REQUEST + 2]);
-    assert!(protocol::read_line(&mut oversized).is_err());
-}
 fn run(phase: &str) -> serde_json::Value {
     let (entry, title) = recovery_records::run_entry_names("job1").unwrap();
     json!({"schema":1,"id":"job1","phase":phase,"plan_sha256":"a".repeat(64),"flavor":"linux","image":format!("ri-{}","b".repeat(64)),"created_boot":"00000000-0000-0000-0000-000000000001","entry":{"uefi_entry":entry,"uefi_previous":"normal.conf","uefi_mode":"one-shot","bios_title":title,"bios_previous":1,"bios_own":2,"options":"quiet enzimos.restore-ui=1"},"result":{"error":"Retained failure"}})

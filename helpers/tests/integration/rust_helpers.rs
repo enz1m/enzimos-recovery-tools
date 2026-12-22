@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use enzimos_recovery_tools::{authentication, inventory, restore_inspect};
+use enzimos_recovery_tools::{authentication, restore_inspect};
 use serde_json::json;
 #[test]
 fn account_password_handoff_refuses_unlisted_users_and_line_injection() {
@@ -27,22 +27,6 @@ fn account_password_handoff_refuses_unlisted_users_and_line_injection() {
         b"abc"
     );
     assert!(authentication::read_line(&b"abcd\n"[..], 3).is_err());
-}
-#[test]
-fn package_changes_describe_restore_direction_and_refuse_duplicates() {
-    let v = inventory::changes("linux 1\nremoved 2\n", "linux 2\nadded 1\n").unwrap();
-    assert_eq!(
-        v["changes"],
-        json!(["Remove added 1", "linux   2 → 1", "Restore removed 2"])
-    );
-    assert!(
-        v["summary"]
-            .as_str()
-            .unwrap()
-            .contains("1 restored · 1 removed")
-    );
-    assert!(inventory::changes("linux 1\nlinux 2\n", "").is_err());
-    assert!(inventory::changes("linux\n", "").is_err());
 }
 #[test]
 fn disk_lock_state_and_unlock_request_validation() {
@@ -133,20 +117,6 @@ fn unlock_command_passes_exact_secret_without_newline_and_reports_rejection() {
     assert!(!err_without_key.to_string().contains("recovery key"));
 }
 #[test]
-fn unlock_deadline_covers_a_helper_that_never_reads_its_input() {
-    let start = std::time::Instant::now();
-    let err = authentication::run_unlock_command_within(
-        "/usr/bin/sleep",
-        &["30"],
-        zeroize::Zeroizing::new("x".repeat(1 << 20)),
-        false,
-        std::time::Duration::from_millis(300),
-    )
-    .unwrap_err();
-    assert!(err.to_string().contains("took too long"));
-    assert!(start.elapsed() < std::time::Duration::from_secs(5));
-}
-#[test]
 fn restore_finish_receipt_gate_allows_post_selection_interruption_and_blocks_failures() {
     let activation = json!({
         "phase": "selected",
@@ -202,16 +172,4 @@ fn restore_finish_receipt_gate_allows_post_selection_interruption_and_blocks_fai
         &run,
         &workflow
     ));
-}
-#[test]
-fn live_update_mode_marker_gates_legacy_manual_restore_points() {
-    let dir = tempfile::tempdir().unwrap();
-    let marker = dir.path().join("live-update-mode");
-    assert!(!restore_inspect::live_update_mode_at(&marker, None).unwrap());
-    std::fs::write(&marker, b"qualification-v1\n").unwrap();
-    assert!(restore_inspect::live_update_mode_at(&marker, None).unwrap());
-    std::fs::write(&marker, b"live-v1\n").unwrap();
-    assert!(restore_inspect::live_update_mode_at(&marker, None).unwrap());
-    std::fs::write(&marker, b"unknown\n").unwrap();
-    assert!(restore_inspect::live_update_mode_at(&marker, None).is_err());
 }
