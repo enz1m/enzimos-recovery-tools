@@ -2,7 +2,7 @@
 # Prebuilt Rust binaries only; no install hook or service activation.
 pkgname=enzimos-recovery-tools
 pkgver=0.2.0
-pkgrel=19
+pkgrel=20
 pkgdesc='Native helpers for enzimOS Recovery'
 arch=('x86_64')
 license=('MIT')
