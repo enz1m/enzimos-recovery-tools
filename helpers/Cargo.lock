@@ -181,7 +181,7 @@ dependencies = [
 [[package]]
 name = "enzimos-platform"
 version = "0.2.1"
-source = "git+https://github.com/enz1m/enzimos-packages.git?rev=3d909a82e199e4f79e119ffb38e1e10e6a14833d#3d909a82e199e4f79e119ffb38e1e10e6a14833d"
+source = "git+https://github.com/enz1m/enzimos-packages.git?rev=148777a99a8ce88450f483aac110d74f5ef914d6#148777a99a8ce88450f483aac110d74f5ef914d6"
 dependencies = [
  "libc",
  "serde",
@@ -192,7 +192,7 @@ dependencies = [
 [[package]]
 name = "enzimos-policy"
 version = "0.2.1"
-source = "git+https://github.com/enz1m/enzimos-packages.git?rev=3d909a82e199e4f79e119ffb38e1e10e6a14833d#3d909a82e199e4f79e119ffb38e1e10e6a14833d"
+source = "git+https://github.com/enz1m/enzimos-packages.git?rev=148777a99a8ce88450f483aac110d74f5ef914d6#148777a99a8ce88450f483aac110d74f5ef914d6"
 dependencies = [
  "chrono",
  "enzimos-platform",
@@ -216,7 +216,7 @@ dependencies = [
 [[package]]
 name = "enzimos-recovery-key"
 version = "0.2.1"
-source = "git+https://github.com/enz1m/enzimos-packages.git?rev=3d909a82e199e4f79e119ffb38e1e10e6a14833d#3d909a82e199e4f79e119ffb38e1e10e6a14833d"
+source = "git+https://github.com/enz1m/enzimos-packages.git?rev=148777a99a8ce88450f483aac110d74f5ef914d6#148777a99a8ce88450f483aac110d74f5ef914d6"
 dependencies = [
  "serde_json",
  "zeroize",
