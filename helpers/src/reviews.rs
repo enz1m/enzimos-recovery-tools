@@ -31,13 +31,10 @@ pub struct Store {
     writer: u32,
 }
 impl Store {
-    pub fn new(path: &Path, writer: u32) -> Result<Self> {
-        let held = files::ensure_directory(path, 0o700, writer)?;
-        let store = Self {
-            path: path.into(),
-            held,
-            writer,
-        };
+    pub fn new(state: &Path, writer: u32) -> Result<Self> {
+        let path = state.join("reviews");
+        let held = files::ensure_directory(&path, 0o700, writer)?;
+        let store = Self { path, held, writer };
         store.guard()?;
         Ok(store)
     }

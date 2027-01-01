@@ -7,9 +7,12 @@ use serde_json::json;
 #[allow(unsafe_code, reason = "Linux syscall ABI (geteuid).")]
 fn reviewed_file_operations_expire_bind_administrator_and_cannot_replay() {
     let temp = common::fixture();
-    let path = temp.path().join("fixture");
+    let state = temp.path();
+    std::fs::set_permissions(state, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    std::fs::create_dir(state.join("block-sources")).unwrap();
+    let path = state.join("reviews");
     let owner = unsafe { libc::geteuid() };
-    let store = Store::new(&path, owner).unwrap();
+    let store = Store::new(state, owner).unwrap();
     let payload =
         json!({"operation":"delete","roots":["/home/admin/fixture"],"records":[],"bytes":0});
     let expired = store.save(&payload, 1000, 1000).unwrap();
@@ -69,7 +72,7 @@ fn reviewed_file_operations_expire_bind_administrator_and_cannot_replay() {
     store.complete(name, &json!({"completed":true})).unwrap();
     assert!(store.complete(name, &json!({"completed":true})).is_err());
     // An unpublished result has uncertain effects and blocks new operations.
-    assert!(Store::new(&path, owner).is_ok());
+    assert!(Store::new(state, owner).is_ok());
     files::atomic(
         &path.join(format!("{name}.result.json.new")),
         b"{}",
@@ -78,7 +81,7 @@ fn reviewed_file_operations_expire_bind_administrator_and_cannot_replay() {
         false,
     )
     .unwrap();
-    assert!(Store::new(&path, owner).is_err());
+    assert!(Store::new(state, owner).is_err());
     drop(store);
     for name in [
         format!("{name}.consumed"),
