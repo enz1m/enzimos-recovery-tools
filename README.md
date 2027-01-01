@@ -48,6 +48,10 @@ An installed recovery system also needs the recovery environment and its
 systemd, sudo and PAM configuration. Run privileged recovery workflows inside a
 disposable enzimOS guest.
 
+## Community
+
+Questions, ideas or something to show? Join the [enzimOS forum](https://forum.enzim.dev).
+
 ## License
 
 [MIT](LICENSE)
